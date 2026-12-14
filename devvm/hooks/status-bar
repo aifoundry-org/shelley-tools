@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+"""devvm status-bar hook: show `<repo> · <branch>` (opens the git panel).
+
+Items from a chained pre-existing status-bar hook (install.sh --compose) are
+shown first. 2s budget in total.
+"""
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+import devvm_hooks as dv  # noqa: E402
+
+raw = sys.stdin.read()
+items, style = [], {}
+try:
+    result = dv.run_chained("status-bar", raw, timeout=0.9)
+    if result:
+        code, stdout, stderr = result
+        if code:
+            items.append({"body": "⚠ status-bar", "title": stderr.strip()[-200:] or f"exit {code}"})
+        elif stdout.strip():
+            reply = json.loads(stdout)
+            body = reply.get("body")
+            items += [{"body": body}] if isinstance(body, str) and body.strip() else \
+                [i for i in body or [] if isinstance(i, dict) and i.get("body")] if isinstance(body, list) else []
+            style = {k: reply[k] for k in ("bgcolor", "color") if reply.get(k)}
+except Exception as error:
+    items.append({"body": "⚠ status-bar", "title": repr(error)[:200]})
+
+cwd = json.loads(raw).get("cwd")
+if cwd and Path(cwd).is_absolute():
+    cwd = Path(cwd).resolve()
+    repo = dv.find_repo(cwd)
+    if repo:
+        branch = subprocess.run(
+            ["git", "-C", cwd, "branch", "--show-current"],
+            capture_output=True, text=True, timeout=0.9, check=True,
+        ).stdout.strip()
+        items.append({"body": f"{repo} · {branch or 'detached HEAD'}", "action": "open_git"})
+
+if items:
+    dv.emit({"body": items, **style})

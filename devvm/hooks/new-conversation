@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""devvm new-conversation hook: give project conversations their own git worktree.
+
+A top-level conversation whose first message starts with `<repo>:` (any case),
+or that starts in ~/dev/repos/<repo> or ~/dev/worktrees/<repo>, gets its cwd
+moved to ~/dev/worktrees/<repo>/<conversation-id> (branch dev/<conversation-id>).
+Everything else is a no-op. The prompt is never rewritten by this hook.
+
+A failing new-conversation hook aborts creating EVERY conversation, so only a
+failure to create the worktree of a matched project is allowed to fail.
+"""
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+import devvm_hooks as dv  # noqa: E402
+
+raw = sys.stdin.read()
+request = json.loads(raw)
+out = {}
+
+# Composition: a pre-existing new-conversation hook runs first, unchanged.
+result = dv.run_chained("new-conversation", raw, timeout=12)
+if result:
+    code, stdout, stderr = result
+    sys.stderr.write(stderr)
+    if code:
+        sys.exit(code)  # it would have aborted the conversation on its own, too
+    if stdout.strip():
+        reply = json.loads(stdout)
+        out = {k: reply[k] for k in ("prompt", "model", "cwd", "slug") if reply.get(k)}
+
+repo = None
+try:
+    context = request.get("readonly") or {}
+    # Subagents and side conversations stay in their caller's workspace.
+    if not (context.get("is_subagent") or context.get("parent_id")) and context.get("conversation_id"):
+        # Route on the user's original text, not a chained hook's expansion.
+        match = re.match(r"\A\s*([A-Za-z0-9][A-Za-z0-9._-]*):", request.get("prompt") or "")
+        repo = dv.repos().get(match[1].lower()) if match else None
+        cwd = out.get("cwd") or request.get("cwd")
+        if not repo and cwd and Path(cwd).is_absolute():
+            repo = dv.find_repo(Path(cwd).resolve())
+except Exception as error:  # never block unrelated conversations
+    print(f"devvm: routing skipped: {error!r}", file=sys.stderr)
+    repo = None
+
+if repo:
+    proc = subprocess.run([dv.HELPER, "new", repo, context["conversation_id"]],
+                          capture_output=True, text=True, timeout=15)
+    if proc.returncode:
+        sys.exit(f"devvm: could not create a worktree of {repo}: {proc.stderr.strip()}")
+    out["cwd"] = proc.stdout.strip()
+
+if out:
+    dv.emit(out)

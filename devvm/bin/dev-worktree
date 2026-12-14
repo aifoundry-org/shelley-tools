@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# dev-worktree — per-task git worktrees of the main clones in ~/dev/repos.
+# Part of shelley-tools/devvm. A "repo" is any git clone in ~/dev/repos/.
+set -euo pipefail
+root="$HOME/dev"
+self="$(readlink -f "${BASH_SOURCE[0]}")"
+usage() {
+  cat >&2 <<USAGE
+Usage: dev-worktree list [repo]
+       dev-worktree new <repo> <name>     worktree ~/dev/worktrees/<repo>/<name> on dev/<name>
+       dev-worktree refresh <repo>        fast-forward the main clone from origin
+       dev-worktree add <git-url> [name]  clone another repo (re-runs devvm install.sh)
+Repos: $(ls "$root/repos" 2>/dev/null | tr '\n' ' ')
+USAGE
+  exit 2
+}
+command=${1:-}
+repo=${2:-}
+
+# The branch worktrees start from: the remote's default branch, as recorded by
+# `git clone` in origin/HEAD; falls back to main, then the clone's current branch.
+base_branch() {
+  local b
+  b=$(git -C "$1" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null) && { echo "${b#origin/}"; return; }
+  git -C "$1" show-ref --verify --quiet refs/heads/main && { echo main; return; }
+  git -C "$1" branch --show-current
+}
+
+case $command in
+  add)
+    [[ $# == 2 || $# == 3 ]] || usage
+    spec=$2
+    [[ $# == 3 ]] && spec="$3=$2"
+    exec "$(dirname "$self")/../install.sh" "$spec"
+    ;;
+  list)
+    if [[ $# == 1 ]]; then
+      for clone in "$root"/repos/*/; do
+        [[ -d $clone/.git ]] || continue
+        printf '\n%s (base: %s)\n' "$(basename "$clone")" "$(base_branch "$clone")"
+        git -C "$clone" worktree list
+      done
+      exit
+    fi
+    ;;
+  refresh|new) ;;
+  *) usage ;;
+esac
+[[ $repo =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && -d $root/repos/$repo/.git ]] || usage
+clone="$root/repos/$repo"
+[[ $command == list ]] && { [[ $# == 2 ]] || usage; exec git -C "$clone" worktree list; }
+base=$(base_branch "$clone")
+[[ -n $base ]] || { echo "$clone: cannot determine base branch" >&2; exit 1; }
+# Serialize worktree/ref mutations within a repo, not between projects.
+exec 9>"$clone/.git/vm-worktrees.lock"
+flock -w 20 9
+case $command in
+  refresh)
+    [[ $# == 2 ]] || usage
+    [[ $(git -C "$clone" branch --show-current) == "$base" ]] || { echo "$clone must be on $base" >&2; exit 1; }
+    [[ -z $(git -C "$clone" status --porcelain) ]] || { echo "$clone has local changes" >&2; exit 1; }
+    GIT_TERMINAL_PROMPT=0 git -C "$clone" fetch origin "$base"
+    git -C "$clone" merge --ff-only "refs/remotes/origin/$base"
+    ;;
+  new)
+    [[ $# == 3 && $3 =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$ ]] || usage
+    branch="dev/$3"
+    path="$root/worktrees/$repo/$3"
+    mkdir -p -- "${path%/*}"
+    if [[ -e $path || -L $path ]]; then
+      # Idempotent: an existing worktree of this clone on the expected branch is reused.
+      if [[ ! -L $path && -f $path/.git && \
+        $(git -C "$path" rev-parse --path-format=absolute --git-common-dir) == "$clone/.git" && \
+        $(git -C "$path" branch --show-current) == "$branch" ]]; then
+        printf '%s\n' "$path"
+        exit
+      fi
+      echo "Refusing to use unexpected checkout at $path" >&2
+      exit 1
+    fi
+    git -C "$clone" worktree add --no-track -b "$branch" "$path" "refs/heads/$base" >&2
+    printf '%s\n' "$path"
+    ;;
+esac
