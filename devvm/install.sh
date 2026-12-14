@@ -34,7 +34,7 @@ while (($#)); do
   case $1 in
     --compose) compose=1 ;;
     --file) files+=("${2:?--file needs a path}"); shift ;;
-    -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "unknown option $1" >&2; exit 2 ;;
     *) args+=("$1") ;;
   esac
