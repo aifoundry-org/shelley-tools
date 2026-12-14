@@ -133,6 +133,9 @@ with tempfile.TemporaryDirectory(prefix="devvm-smoke-") as tmp:
                         (dev / "repos.txt").read_text())
     assert (wip / "uncommitted").read_text() == "keep me"
     assert not (hooks / "new-conversation.chained.chained").exists()
+    r = install(f"alpha={up / 'beta'}")
+    assert r.returncode == 3 and "alpha: ignoring" in r.stdout, r.stdout
+    assert git(repos / "alpha", "remote", "get-url", "origin") == str(up / "alpha")
     (other / "end-of-turn").write_text("#!/bin/sh\n")
     assert install().returncode == 0
     assert (hooks / "end-of-turn").resolve() == other / "end-of-turn"

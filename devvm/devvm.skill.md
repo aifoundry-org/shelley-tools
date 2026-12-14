@@ -30,6 +30,9 @@ git clone https://github.com/nekkoai/shelley-tools.git ~/dev/shelley-tools   # o
 # or: install.sh --file repos.txt     # copy a repos.txt from another VM
 ```
 
+Full CLI reference (NAME=URL, --file, repos.txt precedence, exit codes) and an agent setup checklist:
+`devvm/README.md` in the shelley-tools checkout (`readlink -f $(which dev-worktree)` locates it).
+
 If another tool already owns a hook (e.g. shelley-tools/hooks links the whole hooks dir),
 install.sh exits 3 and reports a CONFLICT without changing anything. Re-run with `--compose`:
 the foreign hook is kept as `<hook>.chained` and runs first; devvm then adds its cwd routing

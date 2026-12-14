@@ -88,8 +88,12 @@ declare -A seen=()
 for spec in "${specs[@]}"; do
   if ! parsed=$(parse "$spec"); then error "cannot derive a repo name from '$spec' (use NAME=URL)"; continue; fi
   read -r name url <<<"$parsed"
-  [[ -z ${seen[$name]:-} ]] || continue
-  seen[$name]=1
+  if [[ -n ${seen[$name]:-} ]]; then
+    # First entry wins (repos.txt, then --file, then args); say so if they disagree.
+    [[ ${seen[$name]} == "$url" ]] || conflict "$name: ignoring $url; already listed as ${seen[$name]} (edit $REPOS_TXT to change it)"
+    continue
+  fi
+  seen[$name]=$url
   dest="$DEV/repos/$name"
   # Record new repos so later runs (and new VMs from a copied repos.txt) reproduce them.
   if ! recorded "$name"; then
